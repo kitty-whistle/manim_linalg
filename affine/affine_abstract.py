@@ -51,7 +51,7 @@ class AffineFrame_ABC(ABC):
     @classmethod
     @abstractmethod
     def standard_affine_frame(cls, dimension: int) -> Self:
-
+        pass
 
     @abstractmethod
     def __eq__(self, other: AffineFrame_ABC) -> bool:
@@ -62,13 +62,13 @@ class AffineFrameE_ABC(AffineFrame_ABC, ABC):
     pass
 
 
-class Affine_Mapping_ABC(ABC):
+class AffineMapping_ABC(ABC):
     """
-    Класс аффинных отображений f: S -> S'
+    Класс аффинных отображений f: V -> W
     """
 
     @abstractmethod
-    def change_frame(self, new_affine_frame: AffineFrame_ABC) -> Affine_Mapping_ABC:
+    def change_frame(self, new_frame_V: AffineFrame_ABC, new_frame_W: AffineFrame_ABC) -> Self:
         """
         Смена репера аффинных пространств, в которых заданы аффинные пространства
         """
@@ -82,22 +82,22 @@ class Affine_Mapping_ABC(ABC):
         pass
 
 
-# class Coordination_Map(ABC):
-#     """
-#     Класс, отвечающий за переход от n-мерных координат подпространства U (dim U = k < n) n-мерного линейного пространства V в изоморфное линейное пространство R^k
-#     """
-#
-#     @abstractmethod
-#     def to_V(self, vector: Vector) -> Vector:
-#         """
-#         Метод, переводящий вектор размерности n, лежащий в k-мерном подпространстве в вектор размерности k
-#         """
-#         pass
-#
-#     @abstractmethod
-#     def to_U(self, vector: Vector) -> Vector:
-#         """
-#         Метод, переводящий вектор размерности k в вектор размерности n, лежащий в подпространстве
-#         """
-#         pass
+class AffineIsomorphism(ABC):
+    """
+    Класс, отвечающий за переход от n-мерных координат подпространства U (dim U = k < n) n-мерного аффинного пространства V в аффинное пространство R^k
+    """
+
+    @abstractmethod
+    def to_V(self, point_U: Point_ABC) -> Point_ABC:
+        """
+        Инъекция: U->V
+        """
+        pass
+
+    @abstractmethod
+    def to_U(self, point_V: Point_ABC) -> Point_ABC:
+        """
+        Инъекция: V->U
+        """
+        pass
 
