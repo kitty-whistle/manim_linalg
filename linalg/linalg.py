@@ -1,4 +1,7 @@
 from __future__ import annotations
+
+from typing import Optional
+
 import numpy as np
 from linalg_abstract import *
 
@@ -60,17 +63,22 @@ class Basis(Basis_ABC):
     vectors: list[Vector] | None
 
     @classmethod
-    def standard_basis(cls, dimension: int) -> Self:
+    def standard_basis(cls, dimension: int, global_space: Optional[Linear_Space]) -> Self:
         basis = cls.__new__(cls)
-        basis.vectors = None  # У стандартного базиса нет векторов!
+        basis.vectors = [Vector(coordinates=i, basis=basis) for i in np.identity(dimension)]  # У стандартного базиса вектора заданы через самих себя
         basis.is_standard_basis = True
         basis.transition_from_standard = np.identity(dimension)
         basis.reversed_transition_from_standard = np.identity(dimension)
         basis.dimension = dimension
 
+        basis.self_space = Linear_Space(basis=basis)  # пространство, которое построено на векторах vectors
+        if global_space is None:
+            basis.global_space = basis.self_space  # если все векторное пространство порождено этим базисом, то None
+        else:
+            basis.global_space = global_space
         return basis
 
-    def __init__(self, vectors: list[Vector]):
+    def __init__(self, vectors: list[Vector], global_space: Optional[Linear_Space]):
         """
         Конструктор класса базисов n-мерного линейного пространства
         :param vectors: набор ЛНЗ векторов, на линейной оболочке которых строится линейное пространство.
@@ -103,6 +111,12 @@ class Basis(Basis_ABC):
 
         self.dimension = len(vectors)  # Размерность линейного пространства, построенного на линейной оболочке векторов
 
+        self.self_space = Linear_Space(dimension=self.dimension, basis=self)  # пространство, которое построено на векторах vectors
+        if global_space is None:
+            self.global_space = self.self_space  # если все векторное пространство порождено этим базисом, то None
+        else:
+            self.global_space = global_space
+
     def __eq__(self, other: Self) -> bool:
         # Для стандартных базисов равенство эквивалентно равенству размерностей линейных пространств, порожденных стандартным базисом
         if self.is_standard_basis and other.is_standard_basis:
@@ -129,6 +143,33 @@ class Basis(Basis_ABC):
             return f"Basis(dimension={self.dimension}, is_standard_basis={self.is_standard_basis})"
 
         return f"Basis(dimension={self.dimension}, vectors={[str(vector) for vector in self.vectors]}, is_standard_basis={self.is_standard_basis})"
+
+    @classmethod
+    def complete_to_entire(cls, vector: Vector) -> Self:
+        """
+        Метод, строящий базис всего пространства, в котором vector является 1-ым его базисным вектором
+        Сохраняет остальные базисные вектора
+        """
+        if np.all(vector.coordinates == 0):
+            raise ValueError("Нулевой вектор не может быть базисным")
+
+        vector_in_standard = vector.change_basis(Basis.standard_basis(vector.basis.dimension))
+        basis_matrix_transposed = vector.basis.transition_from_standard.transpose()  # по строкам координаты базисных векторов
+
+        check_matrix = basis_matrix_transposed.copy()
+        check_matrix[0] = vector_in_standard.coordinates
+
+        i = 0
+        while True:
+            check_matrix = basis_matrix_transposed.copy()
+            check_matrix[i] = vector_in_standard.coordinates
+            if np.linalg.det(check_matrix) != 0:
+                break
+            i += 1
+
+        result_matrix = [vector_in_standard.coordinates] + [basis_matrix_transposed[j] for j in range(vector_in_standard.basis.dimension) if j != i]
+
+        return cls(vectors=[type(vector)(cords, type(vector.basis).standard_basis(vector.basis.dimension)) for cords in result_matrix])
 
 
 class Linear_Mapping(Linear_Mapping_ABC):
@@ -251,9 +292,18 @@ class VectorE(Vector, VectorE_ABC):
     def get_orthogonal_component(self, subspace_indexes: list[int]) -> Self:
         return self - self.get_orthogonal_projection(subspace_indexes)
 
-    def get_orthogonal_projection(self, subspace_indexes: list[int]) -> Self:
-        P_matrix = self.basis.transition_from_standard[:, subspace_indexes]  # Часть матрицы self.basis.transition_from_standard, включающая только вектора-столбцы дополнения U
-        projection_coordinates = P_matrix @ np.linalg.inv(P_matrix.transpose() @ P_matrix) @ P_matrix.transpose() @ self.coordinates.transpose()
+#    def get_orthogonal_projection(self, subspace_indexes: list[int]) -> Self:
+#        P_matrix = self.basis.transition_from_standard[:, subspace_indexes]  # Часть матрицы self.basis.transition_from_standard, включающая только вектора-столбцы дополнения U
+#        projection_coordinates = P_matrix @ np.linalg.inv(P_matrix.transpose() @ P_matrix) @ P_matrix.transpose() @ self.coordinates.transpose()#
+#
+#        return type(self)(coordinates=projection_coordinates, basis=self.basis)
+    def get_orthogonal_projection(self, subspace: Linear_Subspace) -> Vector:
+        if self.basis.self_space != subspace:
+            raise ValueError("subspace не является подпространством того подпространства, которому принадлежит вектор self")
+        global_basis_vectors = [subspace.to_space(vector) for vector in subspace.basis.vectors]  # По предположению, часть из них как раз и лежит в базисе основного пространства
+        subspace_addition_basis_vectors = [vector for vector in self.basis.vectors if vector not in global_basis_vectors]
+        P_matrix = np.array([vector.coordiantes for vector in subspace_addition_basis_vectors]).transpose()
+        projection_coordinates = P_matrix @ np.linalg.inv(P_matrix.transpose() @ P_matrix) @ P_matrix.transpose() @ self.coordinates.transpose()#
 
         return type(self)(coordinates=projection_coordinates, basis=self.basis)
 
@@ -263,9 +313,20 @@ class BasisE(Basis, BasisE_ABC):
     vectors: list[VectorE] | None
 
     @classmethod
-    def standard_basis(cls, dimension: int) -> Self:
-        basis = super().standard_basis(dimension)  # BasisE, поскольку -> Self
-        basis.gram_matrix = np.identity(dimension)
+    def standard_basis(cls, dimension: int, global_space: Optional[Linear_Space]) -> Self:
+        # Придумать как избавиться от повторения кода в этом фрагменте
+        basis = cls.__new__(cls)
+        basis.vectors = [VectorE(coordinates=i, basis=basis) for i in np.identity(dimension)]  # У стандартного базиса вектора заданы через самих себя
+        basis.is_standard_basis = True
+        basis.transition_from_standard = np.identity(dimension)
+        basis.reversed_transition_from_standard = np.identity(dimension)
+        basis.dimension = dimension
+
+        basis.self_space = Linear_Space(dimension=basis.dimension, basis=basis)  # пространство, которое построено на векторах vectors
+        if global_space is None:
+            basis.global_space = basis.self_space  # если все векторное пространство порождено этим базисом, то None
+        else:
+            basis.global_space = global_space
         return basis
 
     def __init__(self, vectors: list[VectorE]):
@@ -298,6 +359,48 @@ class BasisE(Basis, BasisE_ABC):
         other_vectors = [other_vector.normalize() for other_vector in other_vectors]
 
         return type(self)(other_vectors)
+
+
+class Linear_Space:
+    def __init__(self, basis: Basis):
+        self.basis = basis
+
+    def to_subspace(self, vector: Vector, subspace: Linear_Subspace) -> Vector:
+        space_mapping = Linear_Space_Isomorphism(self, subspace)
+        return space_mapping.to_subspace(vector)
+
+    def __eq__(self, other: Self | Linear_Subspace) -> bool:
+        return self.basis == other.basis
+
+
+class Linear_Subspace:
+    def __init__(self, basis: Basis, global_space: Linear_Space):
+        self.basis = basis
+        self.global_space = global_space
+        self.space_mapping = Linear_Space_Isomorphism(global_space, self)
+
+    def to_space(self, vector: Vector) -> Vector:
+        return self.space_mapping.to_space(vector)
+
+    def __eq__(self, other: Self | Linear_Space) -> bool:
+        return self.basis == other.basis
+
+
+class Linear_Space_Isomorphism:
+    def __init__(self, global_space: Linear_Space, subspace: Linear_Subspace):
+        self.global_space = global_space
+        self.subspace = subspace
+
+        straight_mapping_matrix = np.identity(subspace.basis.dimension) + np.zeros((subspace.basis.dimension, global_space.basis.dimension - subspace.basis.dimension))
+        reverse_mapping_matrix = straight_mapping_matrix.transpose()
+        self.to_subspace_mapping = Linear_Mapping(matrix=straight_mapping_matrix, basis_V=global_space.basis, basis_W=subspace.basis)
+        self.to_space_mapping = Linear_Mapping(matrix=reverse_mapping_matrix, basis_V=subspace.basis, basis_W=global_space.basis)
+
+    def to_space(self, vector: Vector) -> Vector:
+        return self.to_space_mapping.apply(vector)
+
+    def to_subspace(self, vector: Vector) -> Vector:
+        return self.to_subspace_mapping.apply(vector)
 
 
 if __name__ == "__main__":

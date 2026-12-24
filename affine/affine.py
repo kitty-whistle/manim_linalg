@@ -51,15 +51,28 @@ class AffineFrame(AffineFrame_ABC):
     basis: Basis
 
     @classmethod
-    def standard_affine_frame(cls, dimension: int) -> Self:
+    def standard_affine_frame(cls, dimension: int, global_space: Optional[Affine_Space]) -> Self:
         standard_affine_frame = cls.__new__(cls)
         standard_affine_frame.O_point = np.array([0 for i in range(dimension)])
-        standard_affine_frame.O_basis = Basis.standard_basis(dimension)
+        standard_affine_frame.basis = Basis.standard_basis(dimension, global_space.frame.basis.global_space)  # С этим точно начнутся траблы
+
+        standard_affine_frame.self_space = Affine_Space(standard_affine_frame)
+        if global_space is None:
+            standard_affine_frame.global_space = standard_affine_frame.self_space
+        else:
+            standard_affine_frame.global_space = global_space
+
         return standard_affine_frame
 
-    def __init__(self, O_point: Point, basis: Basis):
+    def __init__(self, O_point: Point, basis: Basis, global_space: Optional[Affine_Space]):
         self.O_point = O_point
         self.basis = basis
+
+        self.self_space = Affine_Space(self)
+        if global_space is None:
+            self.global_space = self.self_space
+        else:
+            self.global_space = global_space
 
     def __eq__(self, other: AffineFrame) -> bool:
         return self.O_point == other.O_point and self.basis == other.basis
@@ -88,17 +101,46 @@ class AffineMapping(AffineMapping_ABC):
         return self.U_frame.O_point + self.linear_mapping.apply(Vector(coordinates=point.coordinates, basis=point.affine_frame.basis))
 
 
-class AffineIsomorphism(AffineIsomorphism):
-    def __init__(self, V_frame: AffineFrame, U_frame: AffineFrame):
-        straight_mapping_matrix = np.identity(U_frame.basis.dimension) + np.zeros((U_frame.basis.dimension, V_frame.basis.dimension - U_frame.basis.dimension))
+class Affine_Space_Isomorphism:
+    def __init__(self, global_space: Affine_Space, subspace: Affine_Subspace):
+        self.global_space = global_space
+        self.subspace = subspace
+
+        straight_mapping_matrix = np.identity(subspace.frame.basis.dimension) + np.zeros((subspace.frame.basis.dimension, global_space.frame.basis.dimension - subspace.frame.basis.dimension))
         reverse_mapping_matrix = straight_mapping_matrix.transpose()
 
-        self.straight_mapping = AffineMapping(V_frame, U_frame, straight_mapping_matrix)
-        self.reverse_mapping = AffineMapping(U_frame, V_frame, reverse_mapping_matrix)
+        self.straight_mapping = AffineMapping(global_space.frame, subspace.frame, straight_mapping_matrix)
+        self.reverse_mapping = AffineMapping(subspace.frame, global_space.frame, reverse_mapping_matrix)
 
-    def to_V(self, point_U: Point) -> Point:
+    def to_space(self, point_U: Point) -> Point:
         return self.reverse_mapping.apply(point_U)
 
-    def to_U(self, point_V: Point) -> Point:
+    def to_subspace(self, point_V: Point) -> Point:
         return self.straight_mapping.apply(point_V)
 
+
+# Надо наверное все объединить в один класс спейсов, иначе появляются всякие
+
+class Affine_Space:
+    def __init__(self, affine_frame: AffineFrame):
+        self.frame = affine_frame
+
+    def to_subspace(self, point: Point, subspace: Affine_Subspace):
+        space_mapping = Affine_Space_Isomorphism(self, subspace)
+        return space_mapping.to_subspace(point)
+
+    def __eq__(self, other: Self | Affine_Subspace) -> bool:
+        return self.frame == other.frame
+
+
+class Affine_Subspace:
+    def __init__(self, affine_frame: AffineFrame, global_space: Affine_Space):
+        self.frame = affine_frame
+        self.global_space = global_space
+        self.space_mapping = Affine_Space_Isomorphism(global_space, self)
+
+    def to_space(self, point: Point):
+        return self.space_mapping.to_space(point)
+
+    def __eq__(self, other: Self | Affine_Subspace) -> bool:
+        return self.frame == other.frame

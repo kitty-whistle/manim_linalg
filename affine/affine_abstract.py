@@ -82,7 +82,7 @@ class AffineMapping_ABC(ABC):
         pass
 
 
-class AffineIsomorphism(ABC):
+class AffineIsomorphism_ABC(ABC):
     """
     Класс, отвечающий за переход от n-мерных координат подпространства U (dim U = k < n) n-мерного аффинного пространства V в аффинное пространство R^k
     """
