@@ -1,6 +1,5 @@
 from __future__ import annotations
-
-from linalg.linalg import *
+from linalg.linalg_abstract import *
 
 
 class Point_ABC(ABC):
@@ -35,31 +34,17 @@ class Point_ABC(ABC):
         """
         pass
 
-
-class PointE_ABC(Point_ABC):
-
     @abstractmethod
-    def dist(self, other: Self) -> float:
-        pass
-
-
-class AffineFrame_ABC(ABC):
-    """
-    Класс реперов n-мерного аффинного пространства
-    """
-
-    @classmethod
-    @abstractmethod
-    def standard_affine_frame(cls, dimension: int) -> Self:
+    def change_frame(self, other_frame: AffineFrame_ABC) -> Self:
         pass
 
     @abstractmethod
-    def __eq__(self, other: AffineFrame_ABC) -> bool:
+    def to_global_space(self) -> Self:
         pass
 
-
-class AffineFrameE_ABC(AffineFrame_ABC, ABC):
-    pass
+    @abstractmethod
+    def to_local_space(self, local_frame: AffineFrame_ABC) -> Self:
+        pass
 
 
 class AffineMapping_ABC(ABC):
@@ -82,22 +67,29 @@ class AffineMapping_ABC(ABC):
         pass
 
 
-class AffineIsomorphism_ABC(ABC):
+class AffineFrame_ABC(ABC):
     """
-    Класс, отвечающий за переход от n-мерных координат подпространства U (dim U = k < n) n-мерного аффинного пространства V в аффинное пространство R^k
+    Класс реперов n-мерного аффинного пространства
     """
 
+    @classmethod
     @abstractmethod
-    def to_V(self, point_U: Point_ABC) -> Point_ABC:
-        """
-        Инъекция: U->V
-        """
+    def standard_frame(cls, dimension: int, global_frame: Optional[AffineFrame_ABC]) -> Self:
         pass
 
     @abstractmethod
-    def to_U(self, point_V: Point_ABC) -> Point_ABC:
-        """
-        Инъекция: V->U
-        """
+    def __eq__(self, other: AffineFrame_ABC) -> bool:
         pass
+
+
+class PointE_ABC(Point_ABC):
+
+    @abstractmethod
+    def dist(self, other: Self) -> float:
+        pass
+
+
+class AffineFrameE_ABC(AffineFrame_ABC, ABC):
+    pass
+
 
