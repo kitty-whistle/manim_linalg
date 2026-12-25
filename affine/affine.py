@@ -100,6 +100,12 @@ class AffineFrame(AffineFrame_ABC):
     def __eq__(self, other: AffineFrame) -> bool:
         return self.O_point == other.O_point and self.basis == other.basis and self.global_frame == other.global_frame
 
+    def intersection(self, other: AffineFrame) -> AffineFrame | Point:
+        pass
+
+
+
+
 
 class PointE(Point, PointE_ABC):
     radius_vector: VectorE
