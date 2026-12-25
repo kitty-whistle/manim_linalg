@@ -1,4 +1,7 @@
 from __future__ import annotations
+
+import copy
+
 import numpy as np
 from linalg_abstract import *
 
@@ -52,9 +55,14 @@ class Vector(Vector_ABC):
         return self.basis.to_global.apply(self)
 
     def to_local_space(self, local_basis: Basis) -> Self:
+        # print("\n----------\n", *self.basis.vectors, "\n", *local_basis.global_basis.vectors, "\n----------\n")
+        # print(self.basis == local_basis.global_basis.vectors)
         if self.basis != local_basis.global_basis:
             raise ValueError("Локальный базис не задает локальные координаты подпространства, в котором лежит вектор")
         return local_basis.to_self.apply(self)
+
+    #def __copy__(self) -> Self:
+    #    return type(self)(self.coordinates.copy(), self.basis)
 
 
 class Linear_Mapping(Linear_Mapping_ABC):
@@ -104,6 +112,10 @@ class Basis(Basis_ABC):
         Это сделано для того, чтобы в рамках Vector и Basis работать только с квадратными матрицами. (Локальные координаты)
         Для перехода от базисов подпространств к базисам пространств будут служить линейные пространства.
         """
+        current_basis = vectors[0].basis
+        for vector in vectors:
+            if vector.basis != current_basis:
+                raise ValueError("Базисные вектора должны быть заданы в одном одинаковом базисе")
 
         self.vectors = vectors
 
@@ -121,28 +133,29 @@ class Basis(Basis_ABC):
 
         self.dimension = len(vectors)  # Размерность линейного пространства, построенного на линейной оболочке векторов
 
-        # Если передано None вместо глобального базиса, то базис self и есть глобальный ↓
+        # Если передано None вместо глобального базиса, то базис self и есть глобальный (связываем его с тем, в котором заданы координаты векторов self.vectors)↓
         if global_data is None:
-            self.global_basis = self
-            self.map = [i for i in range(len(self.vectors))]
-            self.global_data = (self.global_basis, self.map)
+            self.global_basis = self.vectors[0].basis
+
         else:
             self.global_basis = global_data[0]
-            self.map = global_data[1]
-            self.global_data = global_data
+            map = global_data[1]
+            global_data = global_data
 
-        if len(self.map) != len(self.vectors):
-            raise ValueError("Карта должна ставить в соответствие каждому вектору из vecotrs какой-то вектор в базисе глобального пространства")
+            if len(self.map) != len(self.vectors):
+                raise ValueError("Карта должна ставить в соответствие каждому вектору из vecotrs какой-то вектор в базисе глобального пространства")
 
-        # Матрица, такая что: a_ii = 1, если i есть в self.map, иначе 0 всюду ↓
-        reverse_mapping_matrix = np.zeros((self.global_basis.dimension, self.dimension), dtype=int)
-        for col, row in enumerate(self.map):
-            reverse_mapping_matrix[row, col] = 1
-        straight_mapping_matrix = reverse_mapping_matrix.transpose()
-        # print("---------\n", straight_mapping_matrix, "\n\n", reverse_mapping_matrix, "\n----------\n")
+            # Матрица, такая что: a_ii = 1, если i есть в self.map, иначе 0 всюду ↓
+            reverse_mapping_matrix = np.zeros((self.global_basis.dimension, self.dimension), dtype=int)
+            for col, row in enumerate(self.map):
+                reverse_mapping_matrix[row, col] = 1
+            straight_mapping_matrix = reverse_mapping_matrix.transpose()
+            # print("---------\n", straight_mapping_matrix, "\n\n", reverse_mapping_matrix, "\n----------\n")
 
         self.to_self = Linear_Mapping(matrix=straight_mapping_matrix, basis_V=self.global_basis, basis_W=self)
         self.to_global = Linear_Mapping(matrix=reverse_mapping_matrix, basis_V=self, basis_W=self.global_basis)
+
+        self.vectors_in_self = [vector.change_basis(self) for vector in self.vectors]
 
     @classmethod
     def standard_basis(cls, dimension: int, global_data: Optional[tuple[Basis, list[int]]]) -> Self:
@@ -154,7 +167,7 @@ class Basis(Basis_ABC):
 
         # Если передано None вместо глобального базиса, то базис self и есть глобальный ↓
         if global_data is None:
-            basis.global_basis = basis
+            basis.global_basis = basis.vectors[0].basis
             basis.map = [i for i in range(len(basis.vectors))]
             basis.global_data = (basis.global_basis, basis.map)
         else:
@@ -175,6 +188,8 @@ class Basis(Basis_ABC):
         basis.to_self = Linear_Mapping(matrix=straight_mapping_matrix, basis_V=basis.global_basis, basis_W=basis)
         basis.to_global = Linear_Mapping(matrix=reverse_mapping_matrix, basis_V=basis, basis_W=basis.global_basis)
 
+        basis.vectors_in_self = [vector.change_basis(basis) for vector in basis.vectors]
+
         return basis
 
     def get_transition_matrix(self, another_basis: Self) -> ndarray:
@@ -186,6 +201,7 @@ class Basis(Basis_ABC):
 
     def __eq__(self, other: Self) -> bool:
         # and self.global_basis == other.global_basis создает бесконечную рекурсию
+        # print(other)
         return self.vectors == other.vectors
 
     def intersection(self, other: Self) -> list[Vector]:
@@ -228,6 +244,9 @@ class Basis(Basis_ABC):
         intersection_vectors = [type(self_vectors[0])(coordinates=basis_matrix[:, i], basis=self_vectors[0].basis) for i in range(basis_matrix.shape[1])]
         return intersection_vectors
 
+    #def __copy__(self) -> Self:
+    #    return type(self)(vectors=self.vectors.copy(), global_data=copy.deepcopy(self.global_data))
+
 
 class VectorE(Vector, VectorE_ABC):
     basis: BasisE
@@ -258,24 +277,43 @@ class VectorE(Vector, VectorE_ABC):
 
         return type(self)(self.coordinates / norm, self.basis)
 
-    def get_orthogonal_projection(self, local_subspace_basis: BasisE) -> Self:
-        return self - self.get_orthogonal_component(local_subspace_basis)
-
     def get_orthogonal_component(self, local_subspace_basis: BasisE) -> Self:
-        if self.basis != local_subspace_basis.global_basis:
-            raise ValueError("переданный базис не является локальным базисом подпространства пространства, в котором задан вектор self")
+        return self - self.get_orthogonal_projection(local_subspace_basis)
 
-        # print(self.basis.gram_matrix)
-        # print(local_subspace_basis.gram_matrix)
-        subspace_part = [vector.to_global_space() for vector in local_subspace_basis.vectors]
-        addition_part_indexes = [self.basis.vectors.index(vector) for vector in self.basis.vectors if vector.change_basis(self.basis) not in subspace_part]
+    def get_orthogonal_projection(self, local_subspace_basis: BasisE) -> Self:
+        if self.basis != self.basis.global_basis:
+            raise ValueError("Вектор должен быть задан в стандартном глобальном базисе")
 
-        local_addition_basis = BasisE.standard_basis(dimension=len(addition_part_indexes), global_data=(self.basis, addition_part_indexes))
-        self_projection_to_addition = self.to_local_space(local_addition_basis)
+        local_subspace_basis_copy = BasisE(vectors=local_subspace_basis.vectors, global_data=local_subspace_basis.global_data)
 
-        orthogonal_component = VectorE(coordinates=local_addition_basis.reversed_gram_matrix @ self_projection_to_addition.coordinates.transpose(), basis=local_addition_basis)
+        gram_matrix = local_subspace_basis_copy.gram_matrix.copy()
+        rev_gram_matrix = local_subspace_basis_copy.reversed_gram_matrix.copy()
+        basis_map = [local_subspace_basis_copy]
+        while local_subspace_basis_copy.global_basis != self.basis:
+            local_subspace_basis_copy = local_subspace_basis_copy.global_basis
+            basis_map.append(local_subspace_basis_copy)
 
-        return orthogonal_component
+            if local_subspace_basis_copy.global_basis == local_subspace_basis_copy:
+                raise ValueError("Локальное подпространство local_subspace_basis не является локальным подпространством любого подпространства, в котором задан self")
+        basis_map.reverse()
+
+        # print(*basis_map[0].vectors)
+        # print(*basis_map[1].vectors)
+        self_projection = self
+        for basis in basis_map:
+            self_projection = self_projection.to_local_space(basis)
+        heterogeneity = self_projection.coordinates.transpose()
+        orthogonal_projection_coordinates = (rev_gram_matrix @ heterogeneity).transpose()
+        orthogonal_projection = VectorE(orthogonal_projection_coordinates, local_subspace_basis)
+
+        print(orthogonal_projection)
+        orthogonal_projection = orthogonal_projection.to_global_space()
+        print(orthogonal_projection)
+        orthogonal_projection = orthogonal_projection.change_basis(self.basis)
+        print(orthogonal_projection)
+
+
+        return orthogonal_projection
 
 
 class BasisE(Basis, BasisE_ABC):
@@ -289,7 +327,7 @@ class BasisE(Basis, BasisE_ABC):
             self.gram_matrix = self.transition_from_standard.transpose() @ self.transition_from_standard
         else:
             # если мы проецировались, то уже нужно ограничение на подпространство + переход в новом базисе локального пространства ↓
-            gram_matrix = self.to_self.matrix.transpose() @ self.global_basis.gram_matrix @ self.to_self.matrix
+            gram_matrix = self.to_global.matrix.transpose() @ self.global_basis.gram_matrix @ self.to_global.matrix
             self.gram_matrix = self.transition_from_standard.transpose() @ gram_matrix @ self.transition_from_standard
 
         self.reversed_gram_matrix = np.linalg.inv(self.gram_matrix)
@@ -304,8 +342,12 @@ class BasisE(Basis, BasisE_ABC):
             # Если мы никуда не проецировались, то метрика представляет собой стандартное произведение C^T*C ↓
             basis.gram_matrix = basis.transition_from_standard.transpose() @ basis.transition_from_standard
         else:
-            # если мы проецировались, то уже нужно ограничение на подпространство ↓
-            basis.gram_matrix = basis.to_self.matrix @ basis.global_basis.gram_matrix @ basis.to_self.matrix.transpose()
+            # если мы проецировались, то уже нужно ограничение на подпространство + переход в новом базисе локального пространства ↓
+            # print(basis.to_self.matrix.transpose())
+            # print(basis.global_basis.gram_matrix)
+            # print(basis.to_self.matrix)
+            gram_matrix = basis.to_global.matrix.transpose() @ basis.global_basis.gram_matrix @ basis.to_global.matrix
+            basis.gram_matrix = basis.transition_from_standard.transpose() @ gram_matrix @ basis.transition_from_standard
 
         basis.reversed_gram_matrix = np.linalg.inv(basis.gram_matrix)
         return basis
@@ -389,13 +431,23 @@ class Linear_Operator(Linear_Operator_ABC):
 
 if __name__ == "__main__":
     global_standard_basis = BasisE.standard_basis(4, None)
-    e1 = VectorE(np.array([1, 0, 0, 0]), global_standard_basis)
-    e2 = VectorE(np.array([1, 1, 0, 0]), global_standard_basis)
-    e3 = VectorE(np.array([0, 1, 1, 0]), global_standard_basis)
-    e4 = VectorE(np.array([0, 0, 1, 1]), global_standard_basis)
-    new_global_basis = BasisE([e1, e2, e3, e4], None)
+    e1 = VectorE(np.array([1, 0, 1, 0]), global_standard_basis)
+    e2 = VectorE(np.array([0, 1, 1, 0]), global_standard_basis)
+    e3 = VectorE(np.array([0, 0, 1, 0]), global_standard_basis)
+    e4 = VectorE(np.array([0, 0, 0, 1]), global_standard_basis)
+    v = VectorE(np.array([2, 1, 0, 3]), global_standard_basis)
 
-    dim_2_standard_basis = BasisE.standard_basis(2, (new_global_basis, [1, 2]))
-    v = VectorE(np.array([1, 2, 3, 4]), new_global_basis)
-    print(v.get_orthogonal_component(dim_2_standard_basis).to_global_space())
-    # Косяк на косяке короче с этой матрицей грамма
+    some_global_standard_basis = BasisE([e1, e2, e3, e4], None)
+    local_standard_basis = BasisE.standard_basis(2, (some_global_standard_basis, [0, 1]))
+    # v.to_local_space(local_standard_basis)
+    print(some_global_standard_basis.to_global.matrix)
+    # print(v.get_orthogonal_component(local_standard_basis))
+    # print(v.get_orthogonal_projection(local_standard_basis))
+    # какая-то беда с размерностями
+    # НЕ РАБОТАЕТ ОТОБРАЖЕНИЕ ИЗ ЛОКАЛКИ С ОДИНАКОВЫМИМ РАЗМЕРНОСТЯМИ, ТАМ ДОЛЖНА БЫТЬ МАТРИЦА ПЕРЕХОДА!
+
+
+
+
+
+
