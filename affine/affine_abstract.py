@@ -1,5 +1,5 @@
 from __future__ import annotations
-from linalg.linalg_abstract import *
+from linalg_fol.linalg_abstract import *
 
 
 class Point_ABC(ABC):

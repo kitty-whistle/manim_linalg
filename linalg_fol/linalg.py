@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TypeVar, cast
 from scipy.linalg import qr
 import numpy as np
-from linalg_abstract import *
+from linalg_fol.linalg_abstract import *
 
 
 class Vector(Vector_ABC):
@@ -101,18 +101,15 @@ class Linear_Mapping(Linear_Mapping_ABC):
 class Basis(Basis_ABC):
     dimension: int  # Компилятор почему-то не хочет искать это поле
 
-    def __init__(self, vectors: list[Vector], global_data: Optional[tuple[Basis, list[int]]]):
+    def __init__(self, vectors: list[Vector]):
         """
         Конструктор класса базисов n-мерного линейного пространства
         :param vectors: набор ЛНЗ векторов, на линейной оболочке которых строится линейное пространство.
-        :param global_data: базис глобального пространства + карта
-        Пояснение: Глобальное пространство - пространство, для которого пространство, построенное на линейной оболочке vectors является подпространством
-        Карта: индексы векторов, являющихся образами векторов локального базиса self в глобальном базисе
 
         Допущение 1: размерность пространства, в котором заданы вектора, должна совпадать с количеством векторов.
         (т.е количество координат у каждого из векторов vectors должна быть равна количеству самих этих векторов)
         Это сделано для того, чтобы в рамках Vector и Basis работать только с квадратными матрицами. (Локальные координаты)
-        Для перехода от базисов подпространств к базисам пространств будут служить линейные пространства.
+        Для перехода от базисов подпространств к базисам пространств служат линейные отображения.
         """
         self.is_standard_basis = False
         self.is_most_global_standard_basis = False
@@ -138,24 +135,10 @@ class Basis(Basis_ABC):
         self.dimension = len(vectors)  # Размерность линейного пространства, построенного на линейной оболочке векторов
 
         # Если передано None вместо глобального базиса, то базис self и есть глобальный (связываем его с тем, в котором заданы координаты векторов self.vectors)↓
-        self.global_data = global_data
-        if global_data is None:
-            self.global_basis = self.vectors[0].basis
-            straight_mapping_matrix = self.get_transition_matrix(self.global_basis)
-            reverse_mapping_matrix = self.global_basis.get_transition_matrix(self)
-        else:
-            self.global_basis = global_data[0]
-            basis_map = global_data[1]
-
-            if len(basis_map) != len(self.vectors):
-                raise ValueError("Карта должна ставить в соответствие каждому вектору из vecotrs какой-то вектор в базисе глобального пространства")
-
-            # Матрица, такая что: a_ii = 1, если i есть в self.basis_map, иначе 0 всюду ↓
-            reverse_mapping_matrix = np.zeros((self.global_basis.dimension, self.dimension), dtype=int)
-            for col, row in enumerate(basis_map):
-                reverse_mapping_matrix[row, col] = 1
-            straight_mapping_matrix = reverse_mapping_matrix.transpose()
-            # print("---------\n", straight_mapping_matrix, "\n\n", reverse_mapping_matrix, "\n----------\n")
+        self.global_data = None
+        self.global_basis = self.vectors[0].basis
+        straight_mapping_matrix = self.get_transition_matrix(self.global_basis)
+        reverse_mapping_matrix = self.global_basis.get_transition_matrix(self)
 
         self.to_self = Linear_Mapping(matrix=straight_mapping_matrix, basis_V=self.global_basis, basis_W=self)
         self.to_global = Linear_Mapping(matrix=reverse_mapping_matrix, basis_V=self, basis_W=self.global_basis)
@@ -164,6 +147,18 @@ class Basis(Basis_ABC):
 
     @classmethod
     def standard_basis(cls, dimension: int, global_data: Optional[tuple[Basis, list[int]]]) -> Self:
+        """
+        Конструктор класса базисов n-мерного линейного пространства
+        :param dimension: размерность пространства
+        :param global_data: базис глобального пространства + карта
+        Пояснение: Глобальное пространство - пространство, для которого пространство, построенное на линейной оболочке vectors является подпространством
+        Карта: индексы векторов, являющихся образами векторов локального базиса self в глобальном базисе
+
+        Допущение 1: размерность пространства, в котором заданы вектора, должна совпадать с количеством векторов.
+        (т.е количество координат у каждого из векторов vectors должна быть равна количеству самих этих векторов)
+        Это сделано для того, чтобы в рамках Vector и Basis работать только с квадратными матрицами. (Локальные координаты)
+        Для перехода от базисов подпространств к базисам пространств будут служить линейные пространства.
+        """
         basis = cls.__new__(cls)
         basis.is_standard_basis = True
         basis.dimension = dimension
@@ -184,7 +179,7 @@ class Basis(Basis_ABC):
             basis_map = global_data[1]
 
             if len(basis_map) != len(basis.vectors):
-                raise ValueError("Карта должна ставить в соответствие каждому вектору из vecotrs какой-то вектор в базисе глобального пространства")
+                raise ValueError("Карта должна ставить в соответствие каждому вектору из vectors какой-то вектор в базисе глобального пространства")
 
             # Матрица, такая что: a_ii = 1, если i есть в self.basis_map, иначе 0 всюду ↓
             reverse_mapping_matrix = np.zeros((basis.global_basis.dimension, basis.dimension), dtype=int)
@@ -224,19 +219,31 @@ class Basis(Basis_ABC):
             if vector.basis != vectors_basis:
                 raise ValueError("У переданных векторов разные базисы")
 
-        count = 0
-        while True:
-            check_matrix = np.identity(vectors_basis.dimension)
-            check_matrix[count:count + len(vectors), :] = np.array([vector.coordinates for vector in vectors])
-            if np.linalg.det(check_matrix) != 0:
+        d = vectors_basis.dimension
+        result = [np.array(v.coordinates, dtype=float) for v in vectors]  # уже выбранные
+
+        # перебираем стандартные базисные векторы и добавляем те, что увеличивают ранг
+        for i in range(d):
+            if len(result) == d:
                 break
+            e_i = np.zeros(d)
+            e_i[i] = 1.0
+            candidate = np.array(result + [e_i])
+            if np.linalg.matrix_rank(candidate) > len(result):
+                result.append(e_i)
 
-            if count < vectors_basis.dimension - len(vectors):
-                raise ValueError("Нельзя дополнить до базиса")
+        if len(result) < d:
+            raise ValueError("Нельзя дополнить до базиса")
 
-            count += 1
+        return [type(vectors[0])(coordinates=c, basis=vectors_basis) for c in result]
 
-        return [type(vectors[0])(coordinates=cords, basis=vectors_basis) for cords in check_matrix]
+    @staticmethod
+    def basis_indices_qr(M, tol=None):
+        Q, R, piv = qr(M, pivoting=True)
+        if tol is None:
+            tol = max(M.shape) * np.finfo(float).eps * (abs(R[0, 0]) if R.size else 1.0)
+        rank = int(np.sum(np.abs(np.diag(R)) > tol))
+        return list(piv[:rank])
 
     def intersection(self, other: Self) -> list[V]:
         # Нужно найти первый общий базис ↓
@@ -250,12 +257,12 @@ class Basis(Basis_ABC):
             if self_vectors[0].basis == self_vectors[0].basis.global_basis or other_vectors[0].basis == other_vectors[0].basis.global_basis:
                 raise ValueError("У этих подпространств нет общего предка, ошибка в построении системы!")
 
-        # Нужно найти базис ядра матрицы [U, -V] ↓
+        # Нужно найти базис ядра матрицы [U, -W] ↓
         # ---------- Вайбкодинг :) ---------- #
         U = np.column_stack([v.coordinates for v in self_vectors]).astype(float)
-        V = np.column_stack([v.coordinates for v in other_vectors]).astype(float)
+        W = np.column_stack([v.coordinates for v in other_vectors]).astype(float)
 
-        system_matrix = np.hstack([U, -V])  # d x (m+n)
+        system_matrix = np.hstack([U, -W])  # d x (m+n)
 
         _, s, Vt = np.linalg.svd(system_matrix, full_matrices=True)
         tol = max(system_matrix.shape) * np.finfo(float).eps * (s[0] if s.size else 1.0)
@@ -278,17 +285,17 @@ class Basis(Basis_ABC):
         intersection_vectors = [type(self_vectors[0])(coordinates=basis_matrix[:, i], basis=self_vectors[0].basis) for i in range(basis_matrix.shape[1])]
         return intersection_vectors
 
-    def combine(self, other: Self) -> list[V]:
+    def combine(self, other: list[V]) -> list[V]:
         # Нужно найти первый общий базис ↓
         self_vectors = self.vectors.copy()
-        other_vectors = other.vectors.copy()
+        other_vectors = other
 
         while self_vectors[0].basis != other_vectors[0].basis:
-            self_vectors = [vector.to_global_space() for vector in self_vectors]
-            other_vectors = [vector.to_global_space() for vector in other_vectors]
-
             if self_vectors[0].basis == self_vectors[0].basis.global_basis or other_vectors[0].basis == other_vectors[0].basis.global_basis:
                 raise ValueError("У этих подпространств нет общего предка, ошибка в построении системы!")
+
+            self_vectors = [vector.to_global_space() for vector in self_vectors]
+            other_vectors = [vector.to_global_space() for vector in other_vectors]
 
         self_vectors_coordinates = np.array([vector.coordinates for vector in self_vectors]).transpose()
         other_vectors_coordinates = np.array([vector.coordinates for vector in other_vectors]).transpose()
@@ -296,14 +303,6 @@ class Basis(Basis_ABC):
         idx = self.basis_indices_qr(concatenation)
 
         return [type(self_vectors[0])(coordinates=concatenation[:, i], basis=self_vectors[0].basis) for i in idx]
-
-    @staticmethod
-    def basis_indices_qr(M, tol=None):
-        Q, R, piv = qr(M, pivoting=True)
-        if tol is None:
-            tol = max(M.shape) * np.finfo(float).eps * (abs(R[0, 0]) if R.size else 1.0)
-        rank = int(np.sum(np.abs(np.diag(R)) > tol))
-        return list(piv[:rank])
 
 
 B = TypeVar('B', bound=Basis)
@@ -362,8 +361,8 @@ class VectorE(Vector, VectorE_ABC):
 class BasisE(Basis, BasisE_ABC):
     vectors: list[VectorE]
 
-    def __init__(self, vectors: list[VectorE], global_data: Optional[tuple[BasisE, list[int]]]):
-        super().__init__(vectors, global_data)
+    def __init__(self, vectors: list[VectorE]):
+        super().__init__(vectors)
         self.global_basis = cast(BasisE, self.global_basis)
         if self.global_basis == self.vectors[0].basis:
             # Если мы никуда не проецировались, то метрика представляет собой стандартное произведение C^T*C ↓
@@ -430,6 +429,10 @@ class Bilinear_Function(Bilinear_Function_ABC):
         new_matrix = other_basis.transition_from_standard.transpose() @ self.matrix @ other_basis.transition_from_standard
         return type(self)(new_matrix, other_basis)
 
+    def restriction_on_subspace(self, local_subspace_basis: Basis) -> Self:
+        new_matrix = local_subspace_basis.to_self.matrix.transpose() @ self.matrix @ local_subspace_basis.to_self.matrix
+        return type(self)(new_matrix, local_subspace_basis)
+
     def apply(self, vector_1: Vector, vector_2: Vector) -> float:
         if vector_1.basis != self.basis or vector_2.basis != self.basis:
             raise ValueError("Вектора и билинейная функция должны быть заданы в одном и том же базисе")
@@ -471,20 +474,4 @@ class Linear_Operator(Linear_Operator_ABC):
 
 
 if __name__ == "__main__":
-    global_standard_basis = BasisE.standard_basis(4, None)
-    e1 = VectorE(np.array([1, 2, 0, 1]), global_standard_basis)
-    e2 = VectorE(np.array([0, 1, 1, -1]), global_standard_basis)
-    e3 = VectorE(np.array([0, 0, 1, 0]), global_standard_basis)
-    e4 = VectorE(np.array([0, 0, 0, 1]), global_standard_basis)
-    b = BasisE([e1, e2, e3, e4], None)
-
-    u1 = BasisE.standard_basis(2, (b, [0, 1]))
-    u2 = BasisE.standard_basis(2, (b, [1, 2]))
-    for vec in u1.combine(u2):
-        print(vec.to_global_space())
-    # print(u1 == u2)
-
-
-
-
-
+    pass
