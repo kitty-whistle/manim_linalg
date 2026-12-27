@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import copy
-
+from typing import TypeVar, cast
+from scipy.linalg import qr
 import numpy as np
 from linalg_abstract import *
 
@@ -44,7 +44,9 @@ class Vector(Vector_ABC):
         return type(self)(self.coordinates * other, self.basis)
 
     def __str__(self) -> str:
-        return f"Vector(coordinates={self.coordinates}, basis={self.basis})"
+        if self.basis.is_standard_basis:
+            return f"{type(self).__name__}(coordinates={self.coordinates}, basis=LOCAL_STANDARD_BASIS)"
+        return f"{type(self).__name__}(coordinates={self.coordinates}, basis={str(self.basis)})"
 
     def change_basis(self, other_basis: Basis) -> Self:
         transition_matrix = self.basis.get_transition_matrix(other_basis)  # transition_matrix: self.basis -> other_basis
@@ -55,14 +57,12 @@ class Vector(Vector_ABC):
         return self.basis.to_global.apply(self)
 
     def to_local_space(self, local_basis: Basis) -> Self:
-        # print("\n----------\n", *self.basis.vectors, "\n", *local_basis.global_basis.vectors, "\n----------\n")
-        # print(self.basis == local_basis.global_basis.vectors)
         if self.basis != local_basis.global_basis:
             raise ValueError("Локальный базис не задает локальные координаты подпространства, в котором лежит вектор")
         return local_basis.to_self.apply(self)
 
-    #def __copy__(self) -> Self:
-    #    return type(self)(self.coordinates.copy(), self.basis)
+
+V = TypeVar('V', bound=Vector)
 
 
 class Linear_Mapping(Linear_Mapping_ABC):
@@ -87,7 +87,7 @@ class Linear_Mapping(Linear_Mapping_ABC):
         new_matrix = transition_matrix_W @ self.matrix @ transition_matrix_V
         return Linear_Mapping(new_matrix, another_basis_V, another_basis_W)
 
-    def apply(self, vector: Vector) -> Vector:
+    def apply(self, vector: V) -> V:
         if vector.basis != self.basis_V:
             raise ValueError("Вектор задан не в том же базисе, в котором задано линейное отображение")
 
@@ -95,10 +95,12 @@ class Linear_Mapping(Linear_Mapping_ABC):
         return type(vector)(coordinates=coordinates, basis=self.basis_W)
 
     def __str__(self) -> str:
-        return f"Linear_Mapping(matrix={self.matrix}, basis_V={self.basis_V}, basis_W={self.basis_W})"
+        return f"Linear_Mapping(matrix={str(self.matrix)}, basis_V={str(self.basis_V)}, basis_W={str(self.basis_W)})"
 
 
 class Basis(Basis_ABC):
+    dimension: int  # Компилятор почему-то не хочет искать это поле
+
     def __init__(self, vectors: list[Vector], global_data: Optional[tuple[Basis, list[int]]]):
         """
         Конструктор класса базисов n-мерного линейного пространства
@@ -113,6 +115,7 @@ class Basis(Basis_ABC):
         Для перехода от базисов подпространств к базисам пространств будут служить линейные пространства.
         """
         self.is_standard_basis = False
+        self.is_most_global_standard_basis = False
         current_basis = vectors[0].basis
         for vector in vectors:
             if vector.basis != current_basis:
@@ -171,10 +174,12 @@ class Basis(Basis_ABC):
         # Если передано None вместо глобального базиса, то базис self и есть глобальный ↓
         basis.global_data = global_data
         if global_data is None:
+            basis.is_most_global_standard_basis = True
             basis.global_basis = basis.vectors[0].basis
             straight_mapping_matrix = basis.get_transition_matrix(basis.global_basis)
             reverse_mapping_matrix = basis.global_basis.get_transition_matrix(basis)
         else:
+            basis.is_most_global_standard_basis = False
             basis.global_basis = global_data[0]
             basis_map = global_data[1]
 
@@ -203,12 +208,17 @@ class Basis(Basis_ABC):
         return self.reversed_transition_from_standard @ another_basis.transition_from_standard
 
     def __eq__(self, other: Self) -> bool:
-        # and self.global_basis == other.global_basis создает бесконечную рекурсию
-        # print(other)
-        return self.vectors == other.vectors
+        if self.is_most_global_standard_basis and other.is_most_global_standard_basis:
+            return self.dimension == other.dimension
+        if self.dimension != other.dimension:
+            return False
+        return np.allclose(self.transition_from_standard, other.transition_from_standard) and self.global_basis == other.global_basis and np.allclose(self.to_self.matrix, other.to_self.matrix)
+
+    def __str__(self) -> str:
+        return f"{type(self).__name__}(vectors=[" + ",".join(map(str, self.vectors)) + "])"
 
     @staticmethod
-    def complete_to_entire(vectors: list[Vector]) -> list[Vector]:
+    def complete_to_entire(vectors: list[V]) -> list[V]:
         vectors_basis = vectors[0].basis
         for vector in vectors:
             if vector.basis != vectors_basis:
@@ -228,11 +238,8 @@ class Basis(Basis_ABC):
 
         return [type(vectors[0])(coordinates=cords, basis=vectors_basis) for cords in check_matrix]
 
-
-
-
-    def intersection(self, other: Self) -> list[Vector]:
-        # Ищем первого общего предка
+    def intersection(self, other: Self) -> list[V]:
+        # Нужно найти первый общий базис ↓
         self_vectors = self.vectors.copy()
         other_vectors = other.vectors.copy()
 
@@ -240,11 +247,11 @@ class Basis(Basis_ABC):
             self_vectors = [vector.to_global_space() for vector in self_vectors]
             other_vectors = [vector.to_global_space() for vector in other_vectors]
 
-            if self_vectors[0].basis.global_basis == self_vectors[0].basis or other_vectors[0].basis.global_basis == other_vectors[0].basis:
+            if self_vectors[0].basis == self_vectors[0].basis.global_basis or other_vectors[0].basis == other_vectors[0].basis.global_basis:
                 raise ValueError("У этих подпространств нет общего предка, ошибка в построении системы!")
 
-        # Дальше ИИ наговнокодила поиск базиса ядра системы
-        # ------------------------------------------------------------------------------ #
+        # Нужно найти базис ядра матрицы [U, -V] ↓
+        # ---------- Вайбкодинг :) ---------- #
         U = np.column_stack([v.coordinates for v in self_vectors]).astype(float)
         V = np.column_stack([v.coordinates for v in other_vectors]).astype(float)
 
@@ -266,13 +273,40 @@ class Basis(Basis_ABC):
         tol_c = max(candidates.shape) * np.finfo(float).eps * (sc[0] if sc.size else 1.0)
         r = np.sum(sc > tol_c)
         basis_matrix = Uc[:, :r]
-        # ----------------------------------------------------------------------------- #
+        # --------------------------------- #
 
         intersection_vectors = [type(self_vectors[0])(coordinates=basis_matrix[:, i], basis=self_vectors[0].basis) for i in range(basis_matrix.shape[1])]
         return intersection_vectors
 
-    #def __copy__(self) -> Self:
-    #    return type(self)(vectors=self.vectors.copy(), global_data=copy.deepcopy(self.global_data))
+    def combine(self, other: Self) -> list[V]:
+        # Нужно найти первый общий базис ↓
+        self_vectors = self.vectors.copy()
+        other_vectors = other.vectors.copy()
+
+        while self_vectors[0].basis != other_vectors[0].basis:
+            self_vectors = [vector.to_global_space() for vector in self_vectors]
+            other_vectors = [vector.to_global_space() for vector in other_vectors]
+
+            if self_vectors[0].basis == self_vectors[0].basis.global_basis or other_vectors[0].basis == other_vectors[0].basis.global_basis:
+                raise ValueError("У этих подпространств нет общего предка, ошибка в построении системы!")
+
+        self_vectors_coordinates = np.array([vector.coordinates for vector in self_vectors]).transpose()
+        other_vectors_coordinates = np.array([vector.coordinates for vector in other_vectors]).transpose()
+        concatenation = np.hstack([self_vectors_coordinates, other_vectors_coordinates])
+        idx = self.basis_indices_qr(concatenation)
+
+        return [type(self_vectors[0])(coordinates=concatenation[:, i], basis=self_vectors[0].basis) for i in idx]
+
+    @staticmethod
+    def basis_indices_qr(M, tol=None):
+        Q, R, piv = qr(M, pivoting=True)
+        if tol is None:
+            tol = max(M.shape) * np.finfo(float).eps * (abs(R[0, 0]) if R.size else 1.0)
+        rank = int(np.sum(np.abs(np.diag(R)) > tol))
+        return list(piv[:rank])
+
+
+B = TypeVar('B', bound=Basis)
 
 
 class VectorE(Vector, VectorE_ABC):
@@ -308,9 +342,6 @@ class VectorE(Vector, VectorE_ABC):
         return self - self.get_orthogonal_projection(local_subspace_basis)
 
     def get_orthogonal_projection(self, local_subspace_basis: BasisE) -> Self:
-        # if self.basis != self.basis.global_basis:
-        #     raise ValueError("Такие операции выполнимы только для векторов, заданных в самом глобальном стандартном базисе!")
-
         subspace_vectors = local_subspace_basis.vectors.copy()
         inv_system_matrix = local_subspace_basis.reversed_gram_matrix
         while self.basis != subspace_vectors[0].basis:
@@ -328,20 +359,12 @@ class VectorE(Vector, VectorE_ABC):
         return orthogonal_projection.to_global_space().to_global_space()
 
 
-        # orthogonal_projection_coordinates = np.array([0.0 for i in range(len(self.basis.vectors))])
-        # # Я уже не знаю, как по-другому, я думаю, что для этого нужно придумывать новую теорию
-        # for index in range(len(subspace_vectors)):
-        #     orthogonal_projection_coordinates += subspace_vectors[index].coordinates * orthogonal_projection_coordinates_unusable[index]
-
-        # return VectorE(orthogonal_projection_coordinates, self.basis)
-
-
 class BasisE(Basis, BasisE_ABC):
     vectors: list[VectorE]
 
     def __init__(self, vectors: list[VectorE], global_data: Optional[tuple[BasisE, list[int]]]):
         super().__init__(vectors, global_data)
-
+        self.global_basis = cast(BasisE, self.global_basis)
         if self.global_basis == self.vectors[0].basis:
             # Если мы никуда не проецировались, то метрика представляет собой стандартное произведение C^T*C ↓
             self.gram_matrix = self.transition_from_standard.transpose() @ self.transition_from_standard
@@ -354,7 +377,8 @@ class BasisE(Basis, BasisE_ABC):
 
     @classmethod
     def standard_basis(cls, dimension: int, global_data: Optional[tuple[Basis, list[int]]]) -> Self:
-        basis = super().standard_basis(dimension, global_data)
+        basis = cast(BasisE, super().standard_basis(dimension, global_data))
+        basis.global_basis = cast(BasisE, basis.global_basis)
         vectors = basis.vectors.copy()
         basis.vectors = [VectorE(coordinates=vector.coordinates, basis=basis) for vector in vectors]
 
@@ -363,9 +387,6 @@ class BasisE(Basis, BasisE_ABC):
             basis.gram_matrix = basis.transition_from_standard.transpose() @ basis.transition_from_standard
         else:
             # если мы проецировались, то уже нужно ограничение на подпространство + переход в новом базисе локального пространства ↓
-            # print(basis.to_self.matrix.transpose())
-            # print(basis.global_basis.gram_matrix)
-            # print(basis.to_self.matrix)
             gram_matrix = basis.to_global.matrix.transpose() @ basis.global_basis.gram_matrix @ basis.to_global.matrix
             basis.gram_matrix = basis.transition_from_standard.transpose() @ gram_matrix @ basis.transition_from_standard
 
@@ -455,15 +476,13 @@ if __name__ == "__main__":
     e2 = VectorE(np.array([0, 1, 1, -1]), global_standard_basis)
     e3 = VectorE(np.array([0, 0, 1, 0]), global_standard_basis)
     e4 = VectorE(np.array([0, 0, 0, 1]), global_standard_basis)
-    v = VectorE(np.array([4, 1, 3, 2]), global_standard_basis)
+    b = BasisE([e1, e2, e3, e4], None)
 
-    some_global_standard_basis = BasisE([e1, e2, e3, e4], None)
-    local_standard_basis = BasisE.standard_basis(2, (some_global_standard_basis, [0, 1]))
-
-    print(v.get_orthogonal_projection(local_standard_basis))
-    # print(v.get_orthogonal_component(local_standard_basis))
-
-
+    u1 = BasisE.standard_basis(2, (b, [0, 1]))
+    u2 = BasisE.standard_basis(2, (b, [1, 2]))
+    for vec in u1.combine(u2):
+        print(vec.to_global_space())
+    # print(u1 == u2)
 
 
 
