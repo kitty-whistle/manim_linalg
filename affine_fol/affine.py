@@ -39,6 +39,9 @@ class Point(Point_ABC, Generic[V]):
             raise ValueError("Локальный репер не задает координаты точек подпространства пространства, в котором задана точка self")
         return local_frame.to_self.apply(self)
 
+    def __hash__(self) -> int:
+        return hash(tuple(np.round(self.radius_vector.coordinates, 12)))
+
 
 P = TypeVar('P', bound=Point)
 

@@ -143,7 +143,7 @@ class Basis(Basis_ABC):
         self.to_self = Linear_Mapping(matrix=straight_mapping_matrix, basis_V=self.global_basis, basis_W=self)
         self.to_global = Linear_Mapping(matrix=reverse_mapping_matrix, basis_V=self, basis_W=self.global_basis)
 
-        self.vectors_in_self = [vector.change_basis(self) for vector in self.vectors]
+        # self.vectors_in_self = [vector.change_basis(self) for vector in self.vectors]
 
     @classmethod
     def standard_basis(cls, dimension: int, global_data: Optional[tuple[Basis, list[int]]]) -> Self:
@@ -191,7 +191,7 @@ class Basis(Basis_ABC):
         basis.to_self = Linear_Mapping(matrix=straight_mapping_matrix, basis_V=basis.global_basis, basis_W=basis)
         basis.to_global = Linear_Mapping(matrix=reverse_mapping_matrix, basis_V=basis, basis_W=basis.global_basis)
 
-        basis.vectors_in_self = [vector.change_basis(basis) for vector in basis.vectors]
+        # basis.vectors_in_self = [vector.change_basis(basis) for vector in basis.vectors]
 
         return basis
 
