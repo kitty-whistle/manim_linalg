@@ -245,32 +245,42 @@ class Basis(Basis_ABC):
         rank = int(np.sum(np.abs(np.diag(R)) > tol))
         return list(piv[:rank])
 
-    def intersection(self, other: Self) -> list[V]:
-        # Нужно найти первый общий базис ↓
-        self_vectors = self.vectors.copy()
-        other_vectors = other.vectors.copy()
+    @staticmethod
+    def to_first_parent(vector_list_1: list[V], vector_list_2: list[V]) -> tuple[list[V], list[V]]:
+        self_vectors = vector_list_1.copy()
+        other_vectors = vector_list_2.copy()
 
         while self_vectors[0].basis != other_vectors[0].basis:
+            if self_vectors[0].basis.is_most_global_standard_basis or other_vectors[0].basis.is_most_global_standard_basis:
+                raise ValueError("У этих подпространств нет общего предка, ошибка в построении системы!")
+
             self_vectors = [vector.to_global_space() for vector in self_vectors]
             other_vectors = [vector.to_global_space() for vector in other_vectors]
 
-            if self_vectors[0].basis == self_vectors[0].basis.global_basis or other_vectors[0].basis == other_vectors[0].basis.global_basis:
-                raise ValueError("У этих подпространств нет общего предка, ошибка в построении системы!")
+        self_vectors = [vector.to_global_space() for vector in self_vectors]
+        other_vectors = [vector.to_global_space() for vector in other_vectors]
+
+        return self_vectors, other_vectors
+
+    def intersection(self, other: Self, heterogeneity: V) -> tuple[list[V], V]:
+        # Нужно найти первый общий базис ↓
+        self_vectors, other_vectors = self.to_first_parent(self.vectors, other.vectors)
 
         # Нужно найти базис ядра матрицы [U, -W] ↓
-        # ---------- Вайбкодинг :) ---------- #
         U = np.column_stack([v.coordinates for v in self_vectors]).astype(float)
         W = np.column_stack([v.coordinates for v in other_vectors]).astype(float)
 
         system_matrix = np.hstack([U, -W])  # d x (m+n)
+        particular_solution, residuals, rank, sv = np.linalg.lstsq(system_matrix, heterogeneity.coordinates, rcond=None)  # частное решение неоднородной системы
 
         _, s, Vt = np.linalg.svd(system_matrix, full_matrices=True)
         tol = max(system_matrix.shape) * np.finfo(float).eps * (s[0] if s.size else 1.0)
         rank = np.sum(s > tol)
         null_basis = Vt[rank:].T
+        m = len(self_vectors)
 
         if null_basis.shape[1] == 0:
-            return []
+            return [], type(heterogeneity)(U @ particular_solution[:m], heterogeneity.basis)
 
         m = len(self_vectors)
         alpha = null_basis[:m, :]
@@ -280,23 +290,15 @@ class Basis(Basis_ABC):
         tol_c = max(candidates.shape) * np.finfo(float).eps * (sc[0] if sc.size else 1.0)
         r = np.sum(sc > tol_c)
         basis_matrix = Uc[:, :r]
-        # --------------------------------- #
 
         intersection_vectors = [type(self_vectors[0])(coordinates=basis_matrix[:, i], basis=self_vectors[0].basis) for i in range(basis_matrix.shape[1])]
-        return intersection_vectors
+        return intersection_vectors, type(heterogeneity)(U @ particular_solution[:m], heterogeneity.basis)
 
     def combine(self, other: list[V]) -> list[V]:
         # Нужно найти первый общий базис ↓
-        self_vectors = self.vectors.copy()
-        other_vectors = other
+        self_vectors, other_vectors = self.to_first_parent(self.vectors, other)
 
-        while self_vectors[0].basis != other_vectors[0].basis:
-            if self_vectors[0].basis == self_vectors[0].basis.global_basis or other_vectors[0].basis == other_vectors[0].basis.global_basis:
-                raise ValueError("У этих подпространств нет общего предка, ошибка в построении системы!")
-
-            self_vectors = [vector.to_global_space() for vector in self_vectors]
-            other_vectors = [vector.to_global_space() for vector in other_vectors]
-
+        # Исключить ЛЗ ↓
         self_vectors_coordinates = np.array([vector.coordinates for vector in self_vectors]).transpose()
         other_vectors_coordinates = np.array([vector.coordinates for vector in other_vectors]).transpose()
         concatenation = np.hstack([self_vectors_coordinates, other_vectors_coordinates])
@@ -351,7 +353,7 @@ class VectorE(Vector, VectorE_ABC):
         heterogeneity = np.array([vector @ self for vector in subspace_vectors])
         orthogonal_projection_coordinates_unusable = (inv_system_matrix @ heterogeneity).transpose()
 
-        supportive_self_basis = BasisE(BasisE.complete_to_entire(subspace_vectors), None)
+        supportive_self_basis = BasisE(BasisE.complete_to_entire(subspace_vectors))
         local_subspace_basis = BasisE.standard_basis(dimension=len(subspace_vectors), global_data=(supportive_self_basis, [i for i in range(len(subspace_vectors))]))
         orthogonal_projection = VectorE(orthogonal_projection_coordinates_unusable, local_subspace_basis)
 
@@ -411,7 +413,7 @@ class BasisE(Basis, BasisE_ABC):
         # Теперь other_basis ортогонален и имеет ту же линейную оболочку, его надо нормировать
         other_vectors = [other_vector.normalize() for other_vector in other_vectors]
 
-        return type(self)(other_vectors, self.global_data)
+        return type(self)(other_vectors)
 
 
 class Bilinear_Function(Bilinear_Function_ABC):
@@ -433,7 +435,7 @@ class Bilinear_Function(Bilinear_Function_ABC):
         new_matrix = local_subspace_basis.to_self.matrix.transpose() @ self.matrix @ local_subspace_basis.to_self.matrix
         return type(self)(new_matrix, local_subspace_basis)
 
-    def apply(self, vector_1: Vector, vector_2: Vector) -> float:
+    def apply(self, vector_1: V, vector_2: V) -> float:
         if vector_1.basis != self.basis or vector_2.basis != self.basis:
             raise ValueError("Вектора и билинейная функция должны быть заданы в одном и том же базисе")
 
@@ -458,7 +460,7 @@ class Linear_Operator(Linear_Operator_ABC):
         new_matrix = other_basis.reversed_transition_from_standard @ self.matrix @ other_basis.transition_from_standard
         return type(self)(new_matrix, other_basis)
 
-    def apply(self, vector: Vector) -> Vector:
+    def apply(self, vector: V) -> V:
         if vector.basis != self.basis:
             raise ValueError("Вектор и линейные оператор заданы в разных базисах")
 
@@ -466,7 +468,7 @@ class Linear_Operator(Linear_Operator_ABC):
         return type(vector)(coordinates=coordinates, basis=self.basis)
 
     @property
-    def eigenvectors(self) -> dict[float, Vector]:
+    def eigenvectors(self) -> dict[float, V]:
         return {}
 
     def diagonalize(self) -> Self:
