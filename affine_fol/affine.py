@@ -59,7 +59,7 @@ class AffineMapping(AffineMapping_ABC):
     def apply(self, point: Point) -> Point:
         if point.frame != self.V_frame:
             raise ValueError("Реперы точки и аффинного отображения должны совпадать!")
-        return self.W_frame.O_point + self.linear_mapping.apply(point.radius_vector)
+        return type(point)(self.linear_mapping.apply(point.radius_vector), self.W_frame)
 
 
 class AffineFrame(AffineFrame_ABC):
@@ -97,7 +97,7 @@ class AffineFrame(AffineFrame_ABC):
         return standard_frame
 
     def __eq__(self, other: AffineFrame) -> bool:
-        return self.O_point == other.O_point and self.basis == other.basis and self.global_frame == other.global_frame
+        return self.O_point == other.O_point and self.basis == other.basis
 
     def intersection(self, other: AffineFrame) -> Optional[AffineFrame | P]:
         OO = other.O_point - self.O_point
