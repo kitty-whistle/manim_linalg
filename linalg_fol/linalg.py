@@ -272,6 +272,8 @@ class Basis(Basis_ABC):
 
         system_matrix = np.hstack([U, -W])  # d x (m+n)
         particular_solution, residuals, rank, sv = np.linalg.lstsq(system_matrix, heterogeneity.coordinates, rcond=None)  # частное решение неоднородной системы
+        if not np.allclose(system_matrix @ particular_solution, heterogeneity, atol=1e-10):
+            return None
 
         _, s, Vt = np.linalg.svd(system_matrix, full_matrices=True)
         tol = max(system_matrix.shape) * np.finfo(float).eps * (s[0] if s.size else 1.0)

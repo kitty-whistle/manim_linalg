@@ -101,7 +101,11 @@ class AffineFrame(AffineFrame_ABC):
 
     def intersection(self, other: AffineFrame) -> Optional[AffineFrame | P]:
         OO = other.O_point - self.O_point
-        intersection_vectors, particular_solution = self.basis.intersection(other.basis, OO)
+        result = self.basis.intersection(other.basis, OO)
+        if result is None:
+            return None
+
+        intersection_vectors, particular_solution = result
         if not intersection_vectors:
             return self.O_point + particular_solution
 
@@ -109,10 +113,13 @@ class AffineFrame(AffineFrame_ABC):
         local_basis = type(OO.basis).standard_basis(len(intersection_vectors), (global_basis, [i for i in range(len(intersection_vectors))]))
         return type(self)(self.O_point + particular_solution, local_basis)
 
-    def combine(self, other: AffineFrame) -> Optional[AffineFrame]:
+    def combine(self, other: AffineFrame) -> AffineFrame:
         OO = other.O_point - self.O_point
-        vectors_combined = type(self.basis)(type(self.basis).complete_to_entire(self.basis.combine(other.basis.vectors + [OO])))
-        return type(self)(self.O_point, vectors_combined)
+        vectors_combined = self.basis.combine(other.basis.vectors + [OO])
+
+        global_basis = type(self.basis)(type(self.basis).complete_to_entire(vectors_combined))
+        local_basis = type(self.basis).standard_basis(len(vectors_combined), (global_basis, [i for i in range(len(vectors_combined))]))
+        return type(self)(self.O_point, local_basis)
 
 
 class PointE(Point[VectorE], PointE_ABC):

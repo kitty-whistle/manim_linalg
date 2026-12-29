@@ -2,10 +2,13 @@ from __future__ import annotations
 
 from manim import *
 from affine_fol.affine import *
+from utils.utils_3D import LineE3, AffinePlane
 
 
 class LineE2:
     def __init__(self, start_point: PointE, end_point: PointE):
+        if start_point.frame != end_point.frame:
+            raise ValueError("Точки заданы в разных реперах")
         if start_point.frame.basis.dimension != 2 or end_point.frame.basis.dimension != 2:
             raise ValueError("Прямые на плоскости задаются в 2-мерном базисе Евклидового пространства")
 
@@ -26,7 +29,7 @@ class LineE2:
 
     @staticmethod
     def get_pointE(cords: ndarray, global_frame: AffineFrameE) -> PointE:
-        return PointE(radius_vector=VectorE(cords, global_frame.basis), frame=global_frame)
+        return AffinePlane.get_pointE(cords, global_frame)
 
     @staticmethod
     def get_manim(point: PointE) -> ndarray:
@@ -34,6 +37,12 @@ class LineE2:
 
     def get_Line(self, **kwargs) -> Line:
         return Line(start=self.get_manim(self.start_point), end=self.get_manim(self.end_point), **kwargs)
+
+    def get_lineE3(self, axes: ThreeDAxes) -> LineE3:
+        if not self.standard_frame_R2.basis.is_most_global_standard_basis:
+            raise ValueError("Стандартный репер (в котором заданы точки start_point, end_point) является глобальным!")
+
+        return LineE3(self.start_point.to_global_space(), self.end_point.to_global_space(), axes)
 
     def rotation_operator_by_angle(self, angle: float) -> Linear_Operator:
         return Linear_Operator(np.array([
