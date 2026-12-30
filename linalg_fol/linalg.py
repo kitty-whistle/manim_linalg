@@ -61,6 +61,13 @@ class Vector(Vector_ABC):
             raise ValueError("Локальный базис не задает локальные координаты подпространства, в котором лежит вектор")
         return local_basis.to_self.apply(self)
 
+    def to_most_global_basis(self) -> Self:
+        vec = self
+        while not vec.basis.is_most_global_standard_basis:
+            vec = vec.to_global_space()
+
+        return vec
+
 
 V = TypeVar('V', bound=Vector)
 
@@ -245,26 +252,19 @@ class Basis(Basis_ABC):
         rank = int(np.sum(np.abs(np.diag(R)) > tol))
         return list(piv[:rank])
 
-    @staticmethod
-    def to_first_parent(vector_list_1: list[V], vector_list_2: list[V]) -> tuple[list[V], list[V]]:
-        self_vectors = vector_list_1.copy()
-        other_vectors = vector_list_2.copy()
-
-        while self_vectors[0].basis != other_vectors[0].basis:
-            if self_vectors[0].basis.is_most_global_standard_basis or other_vectors[0].basis.is_most_global_standard_basis:
-                raise ValueError("У этих подпространств нет общего предка, ошибка в построении системы!")
-
-            self_vectors = [vector.to_global_space() for vector in self_vectors]
-            other_vectors = [vector.to_global_space() for vector in other_vectors]
-
-        self_vectors = [vector.to_global_space() for vector in self_vectors]
-        other_vectors = [vector.to_global_space() for vector in other_vectors]
-
-        return self_vectors, other_vectors
+    # @staticmethod
+    # def to_most_global_basis(vector: V) -> V:
+    #
+    #     while vector.basis != vector.basis.is_most_global_standard_basis:
+    #         vector = vector.to_global_basis()
+    #
+    #     return vector
 
     def intersection(self, other: Self, heterogeneity: V) -> tuple[list[V], V]:
         # Нужно найти первый общий базис ↓
-        self_vectors, other_vectors = self.to_first_parent(self.vectors, other.vectors)
+        self_vectors = [vector.to_most_global_basis() for vector in self.vectors]
+        other_vectors = [vector.to_most_global_basis() for vector in other.vectors]
+        m = len(self_vectors)
 
         # Нужно найти базис ядра матрицы [U, -W] ↓
         U = np.column_stack([v.coordinates for v in self_vectors]).astype(float)
@@ -272,14 +272,13 @@ class Basis(Basis_ABC):
 
         system_matrix = np.hstack([U, -W])  # d x (m+n)
         particular_solution, residuals, rank, sv = np.linalg.lstsq(system_matrix, heterogeneity.coordinates, rcond=None)  # частное решение неоднородной системы
-        if not np.allclose(system_matrix @ particular_solution, heterogeneity, atol=1e-10):
+        if not np.allclose(system_matrix @ particular_solution, heterogeneity.coordinates, atol=1e-10):
             return None
 
         _, s, Vt = np.linalg.svd(system_matrix, full_matrices=True)
         tol = max(system_matrix.shape) * np.finfo(float).eps * (s[0] if s.size else 1.0)
         rank = np.sum(s > tol)
         null_basis = Vt[rank:].T
-        m = len(self_vectors)
 
         if null_basis.shape[1] == 0:
             return [], type(heterogeneity)(U @ particular_solution[:m], heterogeneity.basis)
@@ -296,9 +295,10 @@ class Basis(Basis_ABC):
         intersection_vectors = [type(self_vectors[0])(coordinates=basis_matrix[:, i], basis=self_vectors[0].basis) for i in range(basis_matrix.shape[1])]
         return intersection_vectors, type(heterogeneity)(U @ particular_solution[:m], heterogeneity.basis)
 
-    def combine(self, other: list[V]) -> list[V]:
+    def combine(self, other_vectors: list[V]) -> list[V]:
         # Нужно найти первый общий базис ↓
-        self_vectors, other_vectors = self.to_first_parent(self.vectors, other)
+        self_vectors = [vector.to_most_global_basis() for vector in self.vectors]
+        other_vectors = [vector.to_most_global_basis() for vector in other_vectors]
 
         # Исключить ЛЗ ↓
         self_vectors_coordinates = np.array([vector.coordinates for vector in self_vectors]).transpose()

@@ -17,12 +17,20 @@ class LineE2:
         self.standard_frame_R2 = self.start_point.frame
         self.standard_basis_R2 = self.standard_frame_R2.basis
 
+        frame_map = []
+        current_frame = self.standard_frame_R2
+        while not current_frame.is_most_global_frame:
+            frame_map.append(current_frame)
+            current_frame = current_frame.global_frame
+        frame_map.reverse()
+        self.frame_map = frame_map
+
         self.direction_vector = self.end_point - self.start_point
         self.direction_basis_R2 = BasisE(BasisE.complete_to_entire([self.direction_vector]))
         self.direction_frame_R2 = AffineFrameE(self.start_point, self.direction_basis_R2)
 
-        self.subspace_basis_R = BasisE.standard_basis(1, (self.direction_basis_R2, [0]))
-        self.subspace_frame_R = AffineFrameE(self.start_point, self.subspace_basis_R)
+        self.subspace_frame_R = AffineFrameE.standard_frame(1, (self.direction_frame_R2, [0]))
+        self.subspace_basis_R = self.subspace_frame_R.basis
 
         self.center = PointE(self.start_point.radius_vector + self.direction_vector * 0.5, self.standard_frame_R2)
         # self.to_center = LineE2(self.start_point, self.center)
@@ -39,10 +47,10 @@ class LineE2:
         return Line(start=self.get_manim(self.start_point), end=self.get_manim(self.end_point), **kwargs)
 
     def get_lineE3(self, axes: ThreeDAxes) -> LineE3:
-        if not self.standard_frame_R2.basis.is_most_global_standard_basis:
+        if self.standard_frame_R2.is_most_global_frame:
             raise ValueError("Стандартный репер (в котором заданы точки start_point, end_point) является глобальным!")
 
-        return LineE3(self.start_point.to_global_space(), self.end_point.to_global_space(), axes)
+        return LineE3(self.start_point.to_most_global_frame(), self.end_point.to_most_global_frame(), axes)
 
     def rotation_operator_by_angle(self, angle: float) -> Linear_Operator:
         return Linear_Operator(np.array([
@@ -51,7 +59,7 @@ class LineE2:
 
     def intersection(self, other: Self) -> Optional[PointE]:
         intersection_point: PointE = self.subspace_frame_R.intersection(other.subspace_frame_R)
-        return intersection_point
+        return intersection_point.throw_frame_map(self.frame_map)
 
     def line_by_angle(self, angle: float, scale: float, start_point: Optional[PointE] = None) -> Self:
         if start_point is None:
