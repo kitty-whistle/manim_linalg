@@ -53,21 +53,25 @@ class LineE2:
         return LineE3(self.start_point.to_most_global_frame(), self.end_point.to_most_global_frame(), axes)
 
     def rotation_operator_by_angle(self, angle: float) -> Linear_Operator:
+        ONB = self.standard_basis_R2.normalize()
+
         return Linear_Operator(np.array([
             [np.cos(angle), -np.sin(angle)],
-            [np.sin(angle), np.cos(angle)]]), basis=self.standard_basis_R2)
+            [np.sin(angle), np.cos(angle)]]), basis=ONB)
 
     def intersection(self, other: Self) -> Optional[PointE]:
         intersection_point: PointE = self.subspace_frame_R.intersection(other.subspace_frame_R)
+        if intersection_point is None:
+            return None
         return intersection_point.throw_frame_map(self.frame_map)
 
     def line_by_angle(self, angle: float, scale: float, start_point: Optional[PointE] = None) -> Self:
+        # Перестаёт работать при работе с локальными координатами, есть такое ощущение!
         if start_point is None:
             start_point = self.start_point
 
         rotation_operator = self.rotation_operator_by_angle(angle)
-        new_direction_vector = rotation_operator.apply(self.direction_vector).normalize()
-
+        new_direction_vector = rotation_operator.apply(self.direction_vector.change_basis(rotation_operator.basis)).change_basis(self.standard_basis_R2).normalize()
         return LineE2(start_point=start_point, end_point=start_point + new_direction_vector * scale)
 
     def angle(self, other: Self) -> float:
@@ -116,53 +120,60 @@ class TriangleE2:
         return LineE2(vertex, end_point)
 
     def bisector(self, vertex: PointE) -> LineE2:
-        adjacent_side_1 = self.adjacent_sides[vertex][0]
-        adjacent_side_2 = self.adjacent_sides[vertex][1]
+        side_1 = self.adjacent_sides[vertex][0]
+        side_2 = self.adjacent_sides[vertex][1]
         opposite_side = self.opposite_sides[vertex]
 
-        angle_value = adjacent_side_1.angle(adjacent_side_2) / 2
+        # Единичные направления сторон, выходящих из вершины
+        u1 = side_1.direction_vector.normalize()
+        u2 = side_2.direction_vector.normalize()
 
-        # Откладываем угол от первой прилежащей стороны против часовой стрелки ↓
-        bisector_line_unnormalized_1 = adjacent_side_1.line_by_angle(angle_value, 1)
-        end_point_1 = bisector_line_unnormalized_1.intersection(opposite_side)
+        # Направление внутренней биссектрисы
+        bisector_dir = u1 + u2
+        if np.isclose(abs(bisector_dir), 0):
+            raise ValueError("Угол развёрнутый — внутренняя биссектриса не определена")
 
-        # Откладываем угол от второй прилежащей стороны против часовой стрелки ↓
-        bisector_line_unnormalized_2 = adjacent_side_2.line_by_angle(angle_value, 1)
-        end_point_2 = bisector_line_unnormalized_2.intersection(opposite_side)
+        # Строим точку на биссектрисе на единичном расстоянии от вершины
+        bisector_point = vertex + bisector_dir.normalize() * 1
 
-        # Два варианта биссектрисы ↓
-        bis_1 = LineE2(vertex, end_point_1)
-        bis_2 = LineE2(vertex, end_point_2)
+        # Пересечение биссектрисы с противоположной стороной
+        bisector_line = LineE2(vertex, bisector_point)
+        end_point = bisector_line.intersection(opposite_side)
 
-        # Проверяем на корректность ↓
-        if round(bis_1.angle(adjacent_side_1), 3) == round(bis_1.angle(adjacent_side_2), 3):
-            return bis_1
-        return bis_2
+        return LineE2(vertex, end_point)
 
     def median(self, vertex: PointE) -> LineE2:
         opposite_side = self.opposite_sides[vertex]
         return LineE2(vertex, opposite_side.center)
 
     def unsigned_circle_center(self, vertex: PointE) -> PointE:
-        a = abs(self.BC_lineE2)  # |BC|, напротив A
-        b = abs(self.AC_lineE2)  # |AC|, напротив B
-        c = abs(self.AB_lineE2)  # |AB|, напротив C
+        # Две другие вершины — те, чья opposite_side не совпадает с opposite_side[vertex]
+        opposite = self.opposite_sides[vertex]
+        other_vertices = [v for v, side in self.opposite_sides.items() if side is not opposite]
 
-        if vertex == self.A_point:
-            # I_A = (-a*A + b*B + c*C) / (-a + b + c)
-            cords = (-a * self.A_point.radius_vector.coordinates
-                     + b * self.B_point.radius_vector.coordinates
-                     + c * self.C_point.radius_vector.coordinates) / (-a + b + c)
-        elif vertex == self.B_point:
-            cords = (a * self.A_point.radius_vector.coordinates
-                     - b * self.B_point.radius_vector.coordinates
-                     + c * self.C_point.radius_vector.coordinates) / (a - b + c)
-        else:  # C
-            cords = (a * self.A_point.radius_vector.coordinates
-                     + b * self.B_point.radius_vector.coordinates
-                     - c * self.C_point.radius_vector.coordinates) / (a + b - c)
+        # Центр вневписанной, противоположной vertex:
+        # пересечение внешних биссектрис при двух других вершинах
+        return self.external_bisector(other_vertices[0]).intersection(
+            self.external_bisector(other_vertices[1]))
 
-        return PointE(VectorE(cords, self.A_point.frame.basis), self.A_point.frame)
+    def external_bisector(self, vertex: PointE) -> LineE2:
+        side_1 = self.adjacent_sides[vertex][0]
+        side_2 = self.adjacent_sides[vertex][1]
+
+        u1 = side_1.direction_vector.normalize()
+        u2 = side_2.direction_vector.normalize()
+
+        ext_dir = u1 - u2
+        if np.isclose(abs(ext_dir), 0):
+            raise ValueError("Стороны противоположны — внешняя биссектриса не определена")
+
+        ext_point = vertex + ext_dir.normalize() * 1
+        ext_line = LineE2(vertex, ext_point)
+
+        # Пересечение с противоположной стороной (для точки на продолжении)
+        opposite_side = self.opposite_sides[vertex]
+        end_point = ext_line.intersection(opposite_side)
+        return LineE2(vertex, end_point)
 
     def unsigned_circle_radius(self, vertex: PointE) -> float:
         return self.area / (0.5 * self.perimeter - abs(self.opposite_sides[vertex].direction_vector))

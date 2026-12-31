@@ -124,7 +124,7 @@ class AffineFrame(AffineFrame_ABC):
         self_O_point = self.O_point.to_most_global_frame()
         other_O_point = other.O_point.to_most_global_frame()
 
-        OO = self_O_point - other_O_point
+        OO = other_O_point - self_O_point
 
         result = self.basis.intersection(other.basis, OO)
         if result is None:
@@ -144,7 +144,7 @@ class AffineFrame(AffineFrame_ABC):
         self_O_point = self.O_point.to_most_global_frame()
         other_O_point = other.O_point.to_most_global_frame()
 
-        OO = self_O_point - other_O_point
+        OO = other_O_point - self_O_point
         vectors_combined = self.basis.combine(other.basis.vectors + [OO])
 
         global_basis = type(self.basis)(type(self.basis).complete_to_entire(vectors_combined))

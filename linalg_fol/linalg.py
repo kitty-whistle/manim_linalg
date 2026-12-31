@@ -397,25 +397,10 @@ class BasisE(Basis, BasisE_ABC):
         return basis
 
     def normalize(self) -> Self:
-        other_vectors = self.vectors.copy()
-
-        for vector_i_index in range(len(self.vectors)):
-            vector_i = self.vectors[vector_i_index]
-            new_vector_i = vector_i
-            for vector_j_index in range(vector_i_index):
-                vector_j = other_vectors[vector_j_index]
-
-                # Нормировочный коэффициент ортогональности i-го вектора для j-ого участника линейной оболочки
-                normalization_ij = - (new_vector_i @ vector_j) / (vector_j @ vector_j)
-
-                new_vector_i = new_vector_i + vector_j * normalization_ij
-
-            other_vectors[vector_i_index] = new_vector_i
-
-        # Теперь other_basis ортогонален и имеет ту же линейную оболочку, его надо нормировать
-        other_vectors = [other_vector.normalize() for other_vector in other_vectors]
-
-        return type(self)(other_vectors)
+        # Теперь эта хрень должна возвращать ОНБ, который делает матрицу грамма адекватом
+        transition_matrix = np.linalg.cholesky(self.gram_matrix)  # G = C*C^T (по строкам координаты в self.basis
+        vectors = [type(self.vectors[0])(coordinates=coordinates, basis=self) for coordinates in transition_matrix]
+        return type(self)(vectors)
 
 
 class Bilinear_Function(Bilinear_Function_ABC):
